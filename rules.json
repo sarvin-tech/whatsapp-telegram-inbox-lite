@@ -1,0 +1,5 @@
+[
+  { "keywords": ["hours", "open", "opening"], "reply": "We're open Monday to Friday, 9:00 to 18:00." },
+  { "keywords": ["price", "prices", "cost"], "reply": "You can find our prices on our website. Someone from the team will also answer you here shortly." },
+  { "keywords": ["address", "location", "where"], "reply": "Our address and a map link are on our website's contact page." }
+]
