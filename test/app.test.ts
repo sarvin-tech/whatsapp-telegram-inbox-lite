@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { createApp } from "../src/app.js";
-import { MemorySender, signWhatsApp } from "../src/channels.js";
+import { MemorySender, isBsuid, signWhatsApp, whatsAppTextPayload } from "../src/channels.js";
 import type { Message } from "../src/inbox.js";
 
 const config = {
@@ -106,4 +106,29 @@ test("a channel that is not configured has no webhook", async () => {
   } finally {
     await new Promise((r) => server.close(r));
   }
+});
+
+test("WhatsApp customers with a username (only a BSUID, no phone) land in the inbox and get replies via `recipient`", async () => {
+  const BSUID = "US.13491208655302741918";
+  const app = await start();
+  try {
+    // Meta's 2026 shape: `from`/`wa_id` omitted, `from_user_id`/`user_id` carry the business-scoped user ID.
+    const wa = JSON.stringify({ entry: [{ changes: [{ value: {
+      contacts: [{ user_id: BSUID, profile: { name: "Sheena", username: "realsheena" } }],
+      messages: [{ id: "bsuid-1", from_user_id: BSUID, type: "text", text: { body: "What are your hours?" } }],
+    } }] }] });
+    const headers = { "x-hub-signature-256": signWhatsApp(wa, "wa-secret") };
+    assert.equal((await fetch(`${app.base}/webhook/whatsapp`, { method: "POST", body: wa, headers })).status, 200);
+    assert.deepEqual(app.sender.sent, [{ channel: "whatsapp", chatId: BSUID, text: "We're open 9 to 18." }]);
+    const list = (await (await fetch(`${app.base}/api/messages`, { headers: auth })).json()) as Message[];
+    assert.deepEqual(list.map((m) => [m.direction, m.name]), [["auto", "Sheena"], ["in", "Sheena"]]);
+  } finally {
+    await app.close();
+  }
+  const p = whatsAppTextPayload(BSUID, "hi");
+  assert.equal(p.recipient, BSUID);
+  assert.ok(!("to" in p));
+  assert.equal(whatsAppTextPayload("155", "hi").to, "155");
+  assert.ok(!("recipient" in whatsAppTextPayload("155", "hi")));
+  assert.ok(isBsuid(BSUID) && !isBsuid("155"));
 });

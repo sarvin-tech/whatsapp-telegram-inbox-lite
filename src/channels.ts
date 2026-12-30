@@ -26,18 +26,35 @@ export function isValidWhatsAppSignature(raw: Buffer, header: string | undefined
 }
 
 type WaValue = {
-  contacts?: { wa_id?: string; profile?: { name?: string } }[];
-  messages?: { id?: string; from?: string; type?: string; text?: { body?: string } }[];
+  contacts?: { wa_id?: string; user_id?: string; profile?: { name?: string; username?: string } }[];
+  messages?: { id?: string; from?: string; from_user_id?: string; type?: string; text?: { body?: string } }[];
 };
+
+/**
+ * WhatsApp business-scoped user ID (BSUID), e.g. "US.13491208655302741918". Customers who adopted a
+ * WhatsApp username (2026) may arrive with only this id: `from`/`wa_id` are omitted, `from_user_id`/`user_id` are sent.
+ */
+export function isBsuid(id: string): boolean {
+  return /^[A-Z]{2}\.[A-Za-z0-9.]{1,140}$/.test(id);
+}
+
+/** Cloud API body for a text message: a phone number goes in `to`, a BSUID in `recipient` (with `to` omitted). */
+export function whatsAppTextPayload(chatId: string, text: string): Record<string, unknown> {
+  const target = isBsuid(chatId) ? { recipient: chatId } : { to: chatId };
+  return { messaging_product: "whatsapp", recipient_type: "individual", ...target, type: "text", text: { body: text } };
+}
 
 export function parseWhatsApp(payload: unknown): Inbound[] {
   const out: Inbound[] = [];
   for (const entry of ((payload as { entry?: unknown[] })?.entry ?? []) as { changes?: { value?: WaValue }[] }[]) {
     for (const { value } of entry.changes ?? []) {
-      const names = new Map((value?.contacts ?? []).map((c) => [c.wa_id, c.profile?.name]));
+      const contacts = value?.contacts ?? [];
       for (const m of value?.messages ?? []) {
-        if (m.type !== "text" || !m.id || !m.from || typeof m.text?.body !== "string") continue;
-        out.push({ key: `wa:${m.id}`, chatId: m.from, name: names.get(m.from) ?? m.from, text: m.text.body });
+        const chatId = m.from || m.from_user_id; // phone when shared, otherwise the BSUID
+        if (m.type !== "text" || !m.id || !chatId || typeof m.text?.body !== "string") continue;
+        const c = contacts.find((x) => (m.from && x.wa_id === m.from) || (m.from_user_id && x.user_id === m.from_user_id));
+        const name = c?.profile?.name ?? (c?.profile?.username ? `@${c.profile.username}` : chatId);
+        out.push({ key: `wa:${m.id}`, chatId, name, text: m.text.body });
       }
     }
   }
@@ -80,7 +97,7 @@ export class ApiSender implements Sender {
       res = await fetch(`https://graph.facebook.com/v21.0/${this.wa.phoneNumberId}/messages`, {
         method: "POST",
         headers: { Authorization: `Bearer ${this.wa.token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ messaging_product: "whatsapp", to: chatId, type: "text", text: { body: text } }),
+        body: JSON.stringify(whatsAppTextPayload(chatId, text)),
       });
     } else if (channel === "telegram" && this.tg) {
       res = await fetch(`https://api.telegram.org/bot${this.tg.botToken}/sendMessage`, {
