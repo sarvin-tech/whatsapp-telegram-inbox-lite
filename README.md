@@ -68,6 +68,8 @@ node --env-file=.env dist/src/server.js
 
 ## Pro version
 
+Watch a [45-second video of Twofold](https://youtu.be/9CbS7XiT8ao).
+
 **Twofold** is the full team inbox this repo is a small taste of:
 
 - Reply to customers from the browser, with sent / delivered / read / failed status per message
