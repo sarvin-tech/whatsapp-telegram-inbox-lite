@@ -1,5 +1,7 @@
 # whatsapp-telegram-inbox-lite
 
+> Need replies, broadcasts and a real team inbox? **Pro version:** [Twofold](https://sarvinbh.gumroad.com/l/twofold).
+
 Customers write to you on WhatsApp and on Telegram. This small server puts both into one list you can open in the browser, and answers the common questions ("what are your hours?") on its own with keyword rules.
 
 Official APIs only (WhatsApp Cloud API and Telegram Bot API), TypeScript, no database and no runtime dependencies.
@@ -64,7 +66,7 @@ node --env-file=.env dist/src/server.js
 - No handling of WhatsApp's 24-hour customer service window.
 - One shared password.
 
-## Full version
+## Pro version
 
 **Twofold** is the full team inbox this repo is a small taste of:
 
@@ -77,6 +79,8 @@ node --env-file=.env dist/src/server.js
 Twofold: https://sarvinbh.gumroad.com/l/twofold
 
 Want the booking bot too? The **WhatsApp Business Kits Bundle** has Twofold and the WhatsApp Booking Starter Kit in one download for $49: https://sarvinbh.gumroad.com/l/whatsapp-business-kits-bundle
+
+> **New Year offer:** code `NEWYEAR2027` takes 30% off every kit and the bundle until 7 January 2027 (23:59, UTC+3).
 
 Free booking bot to start with: https://github.com/sarvin-tech/whatsapp-booking-bot-lite · More kits: https://sarvinbehyad.com/kits/
 
