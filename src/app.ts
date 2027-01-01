@@ -68,19 +68,35 @@ ul{list-style:none;padding:0}li{border-bottom:1px solid #eee;padding:.6rem 0}
 }
 
 export function createApp(config: Config, sender: Sender, rules: Rule[], inbox = new Inbox()): { server: Server; inbox: Inbox } {
-  async function handle(channel: Channel, messages: Inbound[]) {
+  /**
+   * Handles one delivery. Returns false if an auto-reply failed and the platform should retry.
+   * A message only counts as handled once its reply is sent, so a failed send is retried
+   * instead of being skipped as a duplicate.
+   */
+  async function handle(channel: Channel, messages: Inbound[]): Promise<boolean> {
+    let allOk = true;
     for (const m of messages) {
-      if (!inbox.markSeen(m.key)) continue; // retry of something we already have
-      inbox.add({ channel, chatId: m.chatId, name: m.name, text: m.text, direction: "in" });
+      const claim = inbox.claim(m.key);
+      if (!claim) continue; // already answered, or another request has it right now
+      if (!claim.stored) {
+        inbox.add({ channel, chatId: m.chatId, name: m.name, text: m.text, direction: "in" });
+        inbox.markStored(m.key);
+      }
       const rule = matchRule(rules, m.text);
-      if (!rule) continue;
+      if (!rule) {
+        inbox.markDone(m.key);
+        continue;
+      }
       try {
         await sender.send(channel, m.chatId, rule.reply);
         inbox.add({ channel, chatId: m.chatId, name: m.name, text: rule.reply, direction: "auto" });
+        inbox.markDone(m.key);
       } catch (err) {
         console.error(`auto-reply failed on ${channel}:`, err);
+        if (inbox.markFailed(m.key)) allOk = false;
       }
     }
+    return allOk;
   }
 
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
@@ -111,11 +127,14 @@ export function createApp(config: Config, sender: Sender, rules: Rule[], inbox =
       if (!isValidWhatsAppSignature(raw, req.headers["x-hub-signature-256"] as string | undefined, wa.appSecret)) {
         return void res.writeHead(401).end("bad signature");
       }
+      let parsed: Inbound[];
       try {
-        await handle("whatsapp", parseWhatsApp(JSON.parse(raw.toString("utf8"))));
+        parsed = parseWhatsApp(JSON.parse(raw.toString("utf8")));
       } catch {
         return void res.writeHead(400).end("bad json");
       }
+      // 500 makes Meta deliver it again, so the failed reply gets another try.
+      if (!(await handle("whatsapp", parsed))) return void res.writeHead(500).end("reply failed, please retry");
       return void res.writeHead(200).end("ok");
     }
 
@@ -125,11 +144,14 @@ export function createApp(config: Config, sender: Sender, rules: Rule[], inbox =
       }
       const raw = await readBody(req).catch(() => null);
       if (!raw) return void res.writeHead(413).end();
+      let parsed: Inbound[];
       try {
-        await handle("telegram", parseTelegram(JSON.parse(raw.toString("utf8"))));
+        parsed = parseTelegram(JSON.parse(raw.toString("utf8")));
       } catch {
         return void res.writeHead(400).end("bad json");
       }
+      // 500 makes Telegram deliver it again, so the failed reply gets another try.
+      if (!(await handle("telegram", parsed))) return void res.writeHead(500).end("reply failed, please retry");
       return void res.writeHead(200).end("ok");
     }
 

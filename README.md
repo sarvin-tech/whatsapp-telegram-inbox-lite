@@ -13,7 +13,7 @@ Official APIs only (WhatsApp Cloud API and Telegram Bot API), TypeScript, no dat
 - One list for both channels, newest first: `/inbox` (HTML, refreshes every 10 seconds) and `/api/messages` (JSON), both behind a password
 - Keyword auto-replies from `rules.json`, matched as whole words in any case, replied on the same channel
 - BSUID-ready (WhatsApp usernames, 2026): messages from customers whose phone number is hidden (only `from_user_id` is sent) are accepted and answered via Meta's `recipient` field
-- Webhook retries are recognised, so nobody gets the same auto-reply twice
+- Webhook retries are recognised, so nobody gets the same auto-reply twice; a message only counts as handled after its reply is sent, so a failed send is retried (up to 3 tries)
 - Message text is escaped on the page
 - `npm run demo` runs everything locally with sample messages, no accounts needed
 

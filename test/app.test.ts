@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { createApp } from "../src/app.js";
 import { MemorySender, isBsuid, signWhatsApp, whatsAppTextPayload } from "../src/channels.js";
-import type { Message } from "../src/inbox.js";
+import { Inbox, type Message } from "../src/inbox.js";
 
 const config = {
   port: 0,
@@ -131,4 +131,77 @@ test("WhatsApp customers with a username (only a BSUID, no phone) land in the in
   assert.equal(whatsAppTextPayload("155", "hi").to, "155");
   assert.ok(!("recipient" in whatsAppTextPayload("155", "hi")));
   assert.ok(isBsuid(BSUID) && !isBsuid("155"));
+});
+
+test("a failed auto-reply is retried on the platform's next delivery, not skipped as a duplicate", async () => {
+  // Fails the first send, then works: like a short outage at Meta or Telegram.
+  let failures = 1;
+  const sent: string[] = [];
+  const sender = {
+    async send(_channel: string, chatId: string, text: string) {
+      if (failures-- > 0) throw new Error("send failed: 503");
+      sent.push(`${chatId}:${text}`);
+    },
+  };
+  const { server, inbox } = createApp(config, sender, rules);
+  await new Promise<void>((r) => server.listen(0, r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    const wa = waBody("retry-1", "What are your hours?");
+    const headers = { "x-hub-signature-256": signWhatsApp(wa, "wa-secret") };
+    // First delivery: the send fails, so we answer 500 and Meta will try again.
+    assert.equal((await fetch(`${base}/webhook/whatsapp`, { method: "POST", body: wa, headers })).status, 500);
+    assert.equal(inbox.stateOf("wa:retry-1"), "pending");
+    assert.deepEqual(sent, []);
+    // Meta's retry: the reply goes out now, and the customer's message is not listed twice.
+    assert.equal((await fetch(`${base}/webhook/whatsapp`, { method: "POST", body: wa, headers })).status, 200);
+    assert.deepEqual(sent, ["155:We're open 9 to 18."]);
+    assert.equal(inbox.stateOf("wa:retry-1"), "done");
+    // Any later retry is a real duplicate: no second reply.
+    assert.equal((await fetch(`${base}/webhook/whatsapp`, { method: "POST", body: wa, headers })).status, 200);
+    assert.equal(sent.length, 1);
+    assert.deepEqual(inbox.list().map((m) => m.direction), ["auto", "in"]);
+  } finally {
+    console.error = errors;
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test("a reply that keeps failing stops asking for retries after a few tries (Telegram)", async () => {
+  const sender = {
+    async send() {
+      throw new Error("send failed: 500");
+    },
+  };
+  const { server, inbox } = createApp(config, sender, rules);
+  await new Promise<void>((r) => server.listen(0, r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    const post = () =>
+      fetch(`${base}/webhook/telegram`, { method: "POST", body: tgBody(77, "hours?"), headers: { "x-telegram-bot-api-secret-token": "tg-secret" } });
+    assert.equal((await post()).status, 500);
+    assert.equal((await post()).status, 500);
+    assert.equal((await post()).status, 200); // third failure: give up so the update queue is not blocked
+    assert.equal((await post()).status, 200);
+    assert.equal(inbox.stateOf("tg:77"), "done");
+    assert.deepEqual(inbox.list().map((m) => m.direction), ["in"]);
+  } finally {
+    console.error = errors;
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test("Inbox.claim lets only one request work on a message at a time", () => {
+  const inbox = new Inbox();
+  assert.deepEqual(inbox.claim("k"), { stored: false, attempts: 0 });
+  assert.equal(inbox.claim("k"), null); // a parallel retry while the first is still sending
+  inbox.markStored("k");
+  assert.equal(inbox.markFailed("k"), true);
+  assert.deepEqual(inbox.claim("k"), { stored: true, attempts: 1 });
+  inbox.markDone("k");
+  assert.equal(inbox.claim("k"), null);
 });
